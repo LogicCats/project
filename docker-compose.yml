@@ -1,0 +1,232 @@
+version: '3.8'
+
+x-common-variables: &common-variables
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: guest
+  RABBITMQ_PASS: guest
+  LOG_LEVEL: INFO
+
+x-common-config: &common-config
+  restart: unless-stopped
+  networks:
+    - microservices-network
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Task Service
+  task_service:
+    build:
+      context: ./task_service
+      dockerfile: Dockerfile
+      args:
+        BUILD_ENV: production
+    image: task-service:${TAG:-latest}
+    container_name: task_service
+    hostname: task_service
+    ports:
+      - "${TASK_SERVICE_PORT:-8000}:8000"
+    environment:
+      <<: *common-variables
+      DATABASE_URL: sqlite:////app/data/tasks.db
+      AMQP_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@${RABBITMQ_HOST}:${RABBITMQ_PORT}/
+      SERVICE_NAME: task_service
+      PYTHONPATH: /app
+    env_file:
+      - ./task_service/.env
+    volumes:
+      - task_data:/app/data
+      - ./task_service/app:/app/app:ro
+    healthcheck:
+      test: 
+        - "CMD-SHELL"
+        - "curl -f http://localhost:8000/health || exit 1"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    <<: *common-config
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+        reservations:
+          memory: 256M
+          cpus: '0.25'
+
+  # Metrics Service
+  metrics_service:
+    build:
+      context: ./metrics_service
+      dockerfile: Dockerfile
+      args:
+        BUILD_ENV: production
+    image: metrics-service:${TAG:-latest}
+    container_name: metrics_service
+    hostname: metrics_service
+    ports:
+      - "${METRICS_SERVICE_PORT:-8001}:8001"
+    environment:
+      <<: *common-variables
+      DATABASE_URL: sqlite:////app/data/metrics.db
+      AMQP_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@${RABBITMQ_HOST}:${RABBITMQ_PORT}/
+      REPORT_STORAGE_PATH: /app/data/reports
+      SERVICE_NAME: metrics_service
+      PYTHONPATH: /app
+    env_file:
+      - ./metrics_service/.env
+    volumes:
+      - metrics_data:/app/data
+      - ./metrics_service/app:/app/app:ro
+    healthcheck:
+      test: 
+        - "CMD-SHELL"
+        - "curl -f http://localhost:8001/health || exit 1"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    <<: *common-config
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+        reservations:
+          memory: 256M
+          cpus: '0.25'
+
+  # RabbitMQ with Management Plugin
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: rabbitmq
+    hostname: rabbitmq
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+      RABBITMQ_DEFAULT_VHOST: /
+      RABBITMQ_SSL: "false"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ./config/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    healthcheck:
+      test: 
+        - "CMD"
+        - "rabbitmq-diagnostics"
+        - "check_running"
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 40s
+    <<: *common-config
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+        reservations:
+          memory: 256M
+          cpus: '0.25'
+
+  # Nginx Reverse Proxy (опционально)
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: nginx_proxy
+    hostname: nginx_proxy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ssl_certs:/etc/ssl/certs
+    depends_on:
+      - task_service
+      - metrics_service
+    healthcheck:
+      test: 
+        - "CMD-SHELL"
+        - "curl -f http://localhost/health || exit 1"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    <<: *common-config
+
+  # Redis for caching (опционально)
+  redis:
+    image: redis:7.2-alpine
+    container_name: redis_cache
+    hostname: redis_cache
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-redispass}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: 
+        - "CMD"
+        - "redis-cli"
+        - "ping"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    <<: *common-config
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.25'
+        reservations:
+          memory: 128M
+          cpus: '0.1'
+
+volumes:
+  task_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/task_service
+  metrics_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/metrics_service
+  rabbitmq_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/rabbitmq
+  redis_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ./data/redis
+  ssl_certs:
+    driver: local
+
+networks:
+  microservices-network:
+    driver: bridge
+    driver_opts:
+      com.docker.network.driver.mtu: 1500
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
