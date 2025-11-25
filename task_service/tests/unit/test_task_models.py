@@ -36,6 +36,6 @@ class TestTaskModels:
 
     def test_task_status_enum(self):
         """Test task status enum values"""
-        assert TaskStatus.OPEN.value == "open"
-        assert TaskStatus.IN_PROGRESS.value == "in_progress"
-        assert TaskStatus.COMPLETED.value == "completed"
+        assert TaskStatus.OPEN.value == "OPEN"
+        assert TaskStatus.IN_PROGRESS.value == "IN_PROGRESS"
+        assert TaskStatus.COMPLETED.value == "COMPLETED"
