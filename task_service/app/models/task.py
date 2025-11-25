@@ -5,15 +5,15 @@ from typing import Optional, Dict, Any, List  # Добавляем импорт 
 from pydantic import BaseModel, ConfigDict
 
 class TaskStatus(enum.Enum):
-    OPEN = "open"
-    IN_PROGRESS = "in_progress"
-    COMPLETED = "completed"
-    CANCELLED = "cancelled"
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
 
 class TaskPriority(enum.Enum):
-    LOW = "low"
-    MEDIUM = "medium"
-    HIGH = "high"
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
 
 class TaskBase(BaseModel):
     model_config = ConfigDict(from_attributes=True)
